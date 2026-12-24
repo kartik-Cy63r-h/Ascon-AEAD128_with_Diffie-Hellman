@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""ascon enc|dec command-line tool (Task 3.1)."""
+import re
+import sys
+
+from ascon_core import decrypt, encrypt
+
+HEX_RE = re.compile(r"[0-9a-fA-F]*")
+
+
+def die(msg):
+    sys.stderr.write("error: " + msg + "\n")
+    sys.exit(2)
+
+
+def parse_hex(text, name):
+    if len(text)%2!=0 or not HEX_RE.fullmatch(text):
+        die("malformed hex in "+name)
+    return bytes.fromhex(text)
+
+
+def main(argv):
+    if len(argv) < 2:
+        die("usage: ascon enc|dec --key H --nonce H --ad H (--pt H | --ct H --tag H)")
+    cmd = argv[1]
+    if cmd == "enc":
+        allowed = {"--key", "--nonce", "--ad", "--pt"}
+    elif cmd == "dec":
+        allowed = {"--key", "--nonce", "--ad", "--ct", "--tag"}
+    else:
+        die("first argument must be enc or dec")
+
+    opts = {}
+    i = 2
+    while i < len(argv):
+        name = argv[i]
+        if name not in allowed:
+            die("unknown option: "+name)
+        if i + 1 >= len(argv):
+            die("missing value for "+name)
+        if name in opts:
+            die("duplicate option: "+name)
+        opts[name]=argv[i+1]
+        i=i+2
+
+    if sum(1 for v in opts.values() if v=="-")>1:
+        die("only one option may read from standard input")
+    for req in ("--key", "--nonce") + (("--tag",) if cmd=="dec" else ()):
+        if req not in opts:
+            die(req+" is required")
+
+    vals = {}
+    for name, text in opts.items():
+        if text=="-":
+            text=sys.stdin.read().strip()
+        vals[name]=parse_hex(text, name)
+
+    if len(vals["--key"])!=16:
+        die("key must be 16 bytes (32 hex characters)")
+    if len(vals["--nonce"])!=16:
+        die("nonce must be 16 bytes (32 hex characters)")
+    if cmd == "dec" and len(vals["--tag"])!=16:
+        die("tag must be 16 bytes (32 hex characters)")
+
+    key,nonce=vals["--key"],vals["--nonce"]
+    ad=vals.get("--ad", b"")
+    if cmd=="enc":
+        ct,tag = encrypt(key,nonce,ad,vals.get("--pt", b""))
+        sys.stdout.write(ct.hex()+"\n"+tag.hex()+"\n")
+        return 0
+    pt=decrypt(key,nonce,ad,vals.get("--ct",b""),vals["--tag"])
+    if pt is None:
+        sys.stdout.write("FAIL\n")
+        return 1
+    sys.stdout.write(pt.hex() + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

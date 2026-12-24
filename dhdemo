@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+
+import hashlib  
+import os
+import re
+import secrets  
+import sys
+
+from ascon_core import decrypt, encrypt
+
+
+
+
+
+P = int(
+    "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD1"
+    "29024E088A67CC74020BBEA63B139B22514A08798E3404DD"
+    "EF9519B3CD3A431B302B0A6DF25F14374FE1356D6D51C245"
+    "E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED"
+    "EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE45B3D"
+    "C2007CB8A163BF0598DA48361C55D39A69163FA8FD24CF5F"
+    "83655D23DCA3AD961C62F356208552BB9ED529077096966D"
+    "670C354E4ABC9804F1746C08CA18217C32905E462E36CE3B"
+    "E39E772C180E86039B2783A2EC07A28FB5C55DF06F4C52C9"
+    "DE2BCBF6955817183995497CEA956AE515D2261898FA0510"
+    "15728E5A8AACAA68FFFFFFFFFFFFFFFF", 16)
+G = 2
+
+
+
+DEFAULT_AD = b"SIL7159-assignment-3-dhdemo"
+
+ALLOWED = {"--message", "--a", "--b", "--nonce", "--ad"}
+
+
+def die(msg):
+    sys.stderr.write("error: " + msg + "\n")
+    sys.exit(2)
+
+
+def sha256_hex(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def parse_exponent(text, name):
+    if not re.fullmatch(r"[0-9]{1,1000}", text):
+        die(name + " must be a decimal integer")
+    v = int(text)
+    if v < 2 or v > P - 2:
+        die(name + " must lie in [2, p-2]")
+    return v
+
+
+def parse_hex(text, name):
+    if len(text) % 2 != 0 or not re.fullmatch(r"[0-9a-fA-F]*", text):
+        die("malformed hex in " + name)
+    return bytes.fromhex(text)
+
+
+def main(argv):
+    opts = {}
+    i = 1
+    while i < len(argv):
+        name = argv[i]
+        if name not in ALLOWED:
+            die("unknown option: " + name)
+        if i + 1 >= len(argv):
+            die("missing value for " + name)
+        if name in opts:
+            die("duplicate option: " + name)
+        opts[name] = argv[i + 1]
+        i += 2
+
+    if "--message" not in opts or opts["--message"] == "":
+        die("--message is required and must be non-empty")
+    msg = os.fsencode(opts["--message"])  
+
+    ad = parse_hex(opts["--ad"], "--ad") if "--ad" in opts else DEFAULT_AD
+    if len(ad)==0:
+        die("--ad must be non-empty here (needed for the tamper test)")
+
+    if "--nonce" in opts:
+        nonce = parse_hex(opts["--nonce"], "--nonce")
+        if len(nonce)!=16:
+            die("--nonce must be 16 bytes (32 hex characters)")
+    else:
+        nonce = secrets.token_bytes(16)
+
+    a = parse_exponent(opts["--a"],"--a") if "--a" in opts else 2+secrets.randbelow(P - 3)
+    b = parse_exponent(opts["--b"],"--b") if "--b" in opts else 2+secrets.randbelow(P - 3)
+
+    A=pow(G,a,P)
+    B=pow(G,b,P)
+    s_alice=pow(B,a,P).to_bytes(256,"big")
+    s_bob=pow(A,b,P).to_bytes(256,"big")
+
+    k_alice=hashlib.sha256(s_alice).digest()[:16]
+    k_bob=hashlib.sha256(s_bob).digest()[:16]
+
+    ct,tag=encrypt(k_alice,nonce,ad,msg)
+    pt=decrypt(k_bob,nonce,ad,ct,tag)
+
+    ct_bad=bytes([ct[0]^1])+ct[1:]
+    ad_bad=bytes([ad[0]^1])+ad[1:]
+    r_ct=decrypt(k_bob,nonce,ad,ct_bad,tag)
+    r_ad=decrypt(k_bob,nonce,ad_bad,ct,tag)
+
+    out=[
+        "A="+A.to_bytes(256, "big").hex(),
+        "B="+B.to_bytes(256, "big").hex(),
+        "S_FP_ALICE="+sha256_hex(s_alice),
+        "S_FP_BOB="+sha256_hex(s_bob),
+        "K_FP_ALICE="+sha256_hex(k_alice),
+        "K_FP_BOB="+sha256_hex(k_bob),
+        "NONCE="+nonce.hex(),
+        "CT="+ct.hex(),
+        "TAG="+tag.hex(),
+        "PT="+(pt.hex() if pt is not None else ""),
+        "MATCH="+("YES" if pt is not None and pt == msg else "NO"),
+        "TAMPER_CT="+("OK" if r_ct is not None else "FAIL"),
+        "TAMPER_AD="+("OK" if r_ad is not None else "FAIL"),
+    ]
+    sys.stdout.write("\n".join(out) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
