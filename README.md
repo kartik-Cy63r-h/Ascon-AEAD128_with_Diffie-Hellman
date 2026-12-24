@@ -1,4 +1,4 @@
-SIL7159 Assignment 3: Ascon-AEAD128 with Diffie-Hellman key exchange (Python)
+Ascon-AEAD128 with Diffie-Hellman key exchange (Python)
 
 REQUIREMENTS
 Python 3.8 or newer. Nothing to install and nothing to build: only the Python
